@@ -29,7 +29,7 @@ export function useMovements() {
         .select(`
           *,
           product:products (id, name, sku, category),
-          warehouse:warehouses (id, name),
+          warehouse:warehouses!movements_warehouse_id_fkey (id, name),
           user:profiles (id, name)
         `)
         .order('created_at', { ascending: false })
@@ -50,7 +50,6 @@ export function useMovements() {
         p_warehouse_id: payload.warehouse_id,
         p_type: payload.type,
         p_quantity: payload.quantity,
-        p_user_id: user.id,
         p_destination_warehouse_id: payload.destination_warehouse_id || null,
         p_batch_id: payload.batch_id || null,
         p_notes: payload.notes || null,

@@ -33,13 +33,14 @@ npm install
 npm run dev
 ```
 
-Preenche em `.env` o URL e a chave pública `anon` do projeto Supabase. A aplicação fica disponível no endereço apresentado pelo Vite.
+Preenche em `.env` o URL e a chave pública `anon` do projeto Supabase. Para usar uma base de dados local com dados de exemplo, ver [docs/database.md](docs/database.md). A aplicação fica disponível no endereço apresentado pelo Vite.
 
 ## Verificações
 
 ```bash
 npm run lint
 npm run build
+npm run test:db   # permissões da base de dados; requer Docker e npm run db:start
 ```
 
 ## Estrutura principal
@@ -56,4 +57,4 @@ src/
 
 ## Estado do projeto
 
-O repositório representa um protótipo académico. Algumas páginas ainda usam dados de demonstração enquanto outras já comunicam com o Supabase. A utilização com dados reais exige concluir essa integração, rever as políticas RLS, tratar conflitos de sincronização offline e validar as permissões atribuídas a cada perfil.
+O repositório representa um protótipo académico. Algumas páginas ainda usam dados de demonstração enquanto outras já comunicam com o Supabase. A utilização com dados reais exige concluir essa integração, ligar a fila offline ao scanner e tratar conflitos de sincronização. As permissões de cada perfil são aplicadas na base de dados e cobertas por testes.

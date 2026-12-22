@@ -111,8 +111,7 @@ export function useReturns() {
       const { error: rpcError } = await supabase
         .rpc('resolve_return', {
           p_return_id: returnId,
-          p_action: action,
-          p_user_id: user.id
+          p_action: action
         });
 
       if (rpcError) throw rpcError;
