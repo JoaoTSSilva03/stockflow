@@ -15,7 +15,7 @@ export interface Product {
   id: string;
   sku: string;
   name: string;
-  category: string;
+  category: string | null;
   unit: string;
   cost_price: number;
   min_stock: number;
@@ -23,11 +23,17 @@ export interface Product {
   created_at: string;
 }
 
+export interface ProductWithStock extends Product {
+  total_stock: number;
+}
+
+export type WarehouseType = 'storage' | 'shelf' | 'corridor' | 'zone' | 'store';
+
 export interface Warehouse {
   id: string;
   name: string;
   parent_id: string | null;
-  type: 'warehouse' | 'corridor' | 'shelf';
+  type: WarehouseType;
   qr_code: string | null;
   created_at: string;
   children?: Warehouse[];
@@ -46,14 +52,15 @@ export interface InventoryItem {
 export interface Batch {
   id: string;
   product_id: string;
-  warehouse_id: string;
+  warehouse_id: string | null;
   batch_code: string;
   expiry_date: string;
   quantity: number;
   created_at: string;
+  warehouse?: Pick<Warehouse, 'id' | 'name'> | null;
 }
 
-export type MovementType = 'in' | 'out' | 'transfer';
+export type MovementType = 'in' | 'out' | 'transfer' | 'adjustment';
 
 export interface Movement {
   id: string;
@@ -64,9 +71,10 @@ export interface Movement {
   user_id: string;
   notes: string | null;
   created_at: string;
-  product?: Product;
-  warehouse?: Warehouse;
-  user?: User;
+  destination_warehouse_id?: string | null;
+  product?: Pick<Product, 'id' | 'name' | 'sku'> | null;
+  warehouse?: Pick<Warehouse, 'id' | 'name'> | null;
+  user?: Pick<User, 'id' | 'name'> | null;
 }
 
 export type ReturnStatus = 'pending' | 'restocked' | 'scrapped';
@@ -74,15 +82,15 @@ export type ReturnStatus = 'pending' | 'restocked' | 'scrapped';
 export interface Return {
   id: string;
   product_id: string;
-  warehouse_id: string;
+  warehouse_id: string | null;
   quantity: number;
-  reason: string;
+  reason: string | null;
   status: ReturnStatus;
-  resolution: string | null;
   user_id: string;
   created_at: string;
-  product?: Product;
-  user?: User;
+  product?: Pick<Product, 'id' | 'name' | 'unit'> | null;
+  warehouse?: Pick<Warehouse, 'id' | 'name'> | null;
+  user?: Pick<User, 'id' | 'name'> | null;
 }
 
 export interface AuditLog {
@@ -99,7 +107,7 @@ export interface AuditLog {
 export type ScanMode = 'location' | 'product';
 
 export interface NewProductFormData {
-  barcode: string;
+  barcode: string | null;
   name: string;
   sku: string;
   category: string;
@@ -116,14 +124,12 @@ export interface DashboardKPIs {
   active_alerts: number;
 }
 
+// Linha da vista alerts_view
 export interface Alert {
-  id: string;
-  type: 'low_stock' | 'expiring_batch';
-  message: string;
-  product_id: string;
-  product_name: string;
-  warehouse_name: string;
-  value: number;
-  threshold: number;
-  created_at: string;
+  alert_type: 'low_stock' | 'expiring_batch';
+  entity_id: string;
+  title: string;
+  description: string | null;
+  expiry_date: string | null;
+  severity: number;
 }

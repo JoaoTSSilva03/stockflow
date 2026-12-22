@@ -2,19 +2,20 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Warehouse, AlertTriangle } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Table, type Column } from '@/components/ui/Table';
-import {
-  getProductById, getInventoryForProduct, getBatchesForProduct,
-  getMovementsForProduct, getWarehouseById, getUserById,
-} from '@/data/mock';
+import { QueryState } from '@/components/ui/QueryState';
+import { useProduct } from '@/hooks/useProducts';
+import { MOVEMENT_TYPE } from '@/lib/constants';
 import { formatCurrency, formatDate, formatDateTime, daysUntil } from '@/utils/formatters';
 import type { Batch, Movement } from '@/types';
 
 export default function ProductDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const product = getProductById(id || '');
+  const { data, isLoading, error } = useProduct(id!);
 
-  if (!product) {
+  if (isLoading || error) return <QueryState error={error} />;
+
+  if (!data) {
     return (
       <div className="flex flex-col items-center justify-center py-20 text-text-muted">
         <p>Produto não encontrado</p>
@@ -25,9 +26,7 @@ export default function ProductDetail() {
     );
   }
 
-  const inventory = getInventoryForProduct(product.id);
-  const batches = getBatchesForProduct(product.id);
-  const movements = getMovementsForProduct(product.id);
+  const { product, inventory, batches, movements } = data;
   const totalStock = inventory.reduce((s, i) => s + i.quantity, 0);
   const isLow = totalStock < product.min_stock;
 
@@ -40,25 +39,23 @@ export default function ProductDetail() {
         return (
           <div className="flex items-center gap-2">
             <span>{formatDate(b.expiry_date)}</span>
-            {d <= 30 && <Badge variant={d <= 7 ? 'danger' : 'warning'} dot>{d}d</Badge>}
+            {d <= 30 && <Badge variant={d <= 7 ? 'danger' : 'warning'} dot>{d < 0 ? 'Expirado' : `${d}d`}</Badge>}
           </div>
         );
       }
     },
-    { key: 'warehouse', header: 'Local', render: (b) => <span className="text-text-muted">{getWarehouseById(b.warehouse_id)?.name || '—'}</span> },
+    { key: 'warehouse', header: 'Local', render: (b) => <span className="text-text-muted">{b.warehouse?.name || '—'}</span> },
   ];
 
   const movementColumns: Column<Movement>[] = [
     { key: 'date', header: 'Data', render: (m) => <span className="text-xs text-text-muted">{formatDateTime(m.created_at)}</span> },
     {
       key: 'type', header: 'Tipo', render: (m) => (
-        <Badge variant={m.type === 'in' ? 'success' : m.type === 'out' ? 'danger' : 'accent'}>
-          {m.type === 'in' ? 'Entrada' : m.type === 'out' ? 'Saída' : 'Transferência'}
-        </Badge>
+        <Badge variant={MOVEMENT_TYPE[m.type].variant}>{MOVEMENT_TYPE[m.type].label}</Badge>
       )
     },
-    { key: 'qty', header: 'Qtd', render: (m) => <span className="font-mono">{m.type === 'out' ? '-' : '+'}{m.quantity}</span> },
-    { key: 'user', header: 'Utilizador', render: (m) => <span className="text-text-muted">{getUserById(m.user_id)?.name || '—'}</span>, className: 'hidden sm:table-cell' },
+    { key: 'qty', header: 'Qtd', render: (m) => <span className="font-mono">{MOVEMENT_TYPE[m.type].sign}{m.quantity}</span> },
+    { key: 'user', header: 'Utilizador', render: (m) => <span className="text-text-muted">{m.user?.name || '—'}</span>, className: 'hidden sm:table-cell' },
     { key: 'notes', header: 'Notas', render: (m) => <span className="text-text-muted text-xs truncate max-w-[150px] inline-block">{m.notes || '—'}</span>, className: 'hidden md:table-cell' },
   ];
 
@@ -78,7 +75,7 @@ export default function ProductDetail() {
             <p className="text-xs font-mono text-text-muted mb-1">{product.sku}</p>
             <h2 className="text-xl font-bold">{product.name}</h2>
             <div className="flex items-center gap-3 mt-2 text-sm text-text-secondary">
-              <span>{product.category}</span>
+              <span>{product.category || 'Sem categoria'}</span>
               <span className="text-text-muted">·</span>
               <span>{formatCurrency(product.cost_price)} / {product.unit}</span>
             </div>
@@ -99,13 +96,13 @@ export default function ProductDetail() {
       <div className="bg-surface-raised border border-border rounded-xl p-5">
         <h3 className="text-sm font-semibold text-text-secondary mb-4">Distribuição por Armazém</h3>
         <div className="space-y-2">
+          {inventory.length === 0 && <p className="text-sm text-text-muted">Sem stock em nenhum armazém.</p>}
           {inventory.map(inv => {
-            const wh = getWarehouseById(inv.warehouse_id);
             const pct = totalStock > 0 ? (inv.quantity / totalStock) * 100 : 0;
             return (
               <div key={inv.id} className="flex items-center gap-3">
                 <Warehouse size={14} className="text-text-muted shrink-0" />
-                <span className="text-sm min-w-[140px]">{wh?.name || '—'}</span>
+                <span className="text-sm min-w-[140px]">{inv.warehouse?.name || '—'}</span>
                 <div className="flex-1 bg-surface-overlay rounded-full h-2 overflow-hidden">
                   <div className="h-full bg-accent rounded-full transition-all" style={{ width: `${pct}%` }} />
                 </div>

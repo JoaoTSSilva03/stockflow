@@ -23,7 +23,7 @@ interface TableProps<T> {
 export function Table<T>({ columns, data, keyExtractor, onRowClick, emptyMessage = 'Sem dados para mostrar', pageSize = 10 }: TableProps<T>) {
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
-  const [page, setPage] = useState(0);
+  const [selectedPage, setPage] = useState(0);
 
   const handleSort = (col: Column<T>) => {
     if (!col.sortable) return;
@@ -44,6 +44,8 @@ export function Table<T>({ columns, data, keyExtractor, onRowClick, emptyMessage
   }
 
   const totalPages = Math.ceil(sorted.length / pageSize);
+  // Um filtro pode deixar menos páginas do que a selecionada
+  const page = Math.min(selectedPage, Math.max(0, totalPages - 1));
   const paginated = sorted.slice(page * pageSize, (page + 1) * pageSize);
 
   if (data.length === 0) {
@@ -107,7 +109,7 @@ export function Table<T>({ columns, data, keyExtractor, onRowClick, emptyMessage
           <span>{sorted.length} resultado{sorted.length !== 1 ? 's' : ''}</span>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setPage(p => Math.max(0, p - 1))}
+              onClick={() => setPage(Math.max(0, page - 1))}
               disabled={page === 0}
               className="px-3 py-1.5 rounded-md bg-surface-overlay hover:bg-border disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
@@ -115,7 +117,7 @@ export function Table<T>({ columns, data, keyExtractor, onRowClick, emptyMessage
             </button>
             <span className="text-text-muted">{page + 1} / {totalPages}</span>
             <button
-              onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))}
+              onClick={() => setPage(Math.min(totalPages - 1, page + 1))}
               disabled={page >= totalPages - 1}
               className="px-3 py-1.5 rounded-md bg-surface-overlay hover:bg-border disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >

@@ -92,19 +92,29 @@ export default function AdminUsers() {
     setCreating(true);
     
     // Usamos um cliente secundário (sem persistência) para não deslogar o Admin!
-    const { error } = await secondarySupabase.auth.signUp({
+    const { data, error } = await secondarySupabase.auth.signUp({
       email: createForm.email,
       password: createForm.password,
-      options: {
-        data: {
-          name: createForm.name,
-          role: createForm.role
-        }
-      }
+      options: { data: { name: createForm.name } }
     });
 
-    if (error) {
-      alert('Erro ao criar utilizador: ' + error.message);
+    if (error || !data.user) {
+      alert('Erro ao criar utilizador: ' + (error?.message ?? 'resposta sem utilizador'));
+      setCreating(false);
+      return;
+    }
+
+    // A conta nasce inativa e sem privilégios: é a sessão do admin que atribui o papel.
+    const { error: profileError } = await supabase
+      .from('profiles')
+      .update({ role: createForm.role, active: true })
+      .eq('id', data.user.id)
+      .select('id')
+      .single();
+
+    if (profileError) {
+      alert('Não foi possível ativar a conta. Confirma se o email já está registado.');
+      fetchUsers();
     } else {
       fetchUsers();
       setShowCreateModal(false);

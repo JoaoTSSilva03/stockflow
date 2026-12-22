@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useContext, createContext } from 'react';
 import type { ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
 import type { User, UserRole } from '@/types';
 
@@ -20,12 +21,13 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
 
   /** Fetch the profile (with role) from the `profiles` table */
   const fetchProfile = useCallback(async (userId: string, email: string): Promise<User | null> => {
     const { data, error } = await supabase
       .from('profiles')
-      .select('id, name, email, role, created_at')
+      .select('id, name, email, role, active, created_at')
       .eq('id', userId)
       .single();
 
@@ -40,6 +42,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       email: data.email ?? email,
       name: data.name,
       role: data.role as UserRole,
+      active: data.active,
       created_at: data.created_at,
     };
   }, []);
@@ -68,7 +71,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         try {
           if (session?.user) {
             const profile = await fetchProfile(session.user.id, session.user.email ?? '');
-            if (isMounted) setUser(profile);
+            // Contas por aprovar ou desativadas não entram na aplicação.
+            if (isMounted) setUser(profile?.active === false ? null : profile);
           } else {
             if (isMounted) setUser(null);
           }
@@ -91,15 +95,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [fetchProfile]);
 
   const signIn = useCallback(async (email: string, password: string): Promise<string | null> => {
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) return error.message;
+
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('active')
+      .eq('id', data.user.id)
+      .single();
+    if (profile?.active === false) {
+      await supabase.auth.signOut();
+      return 'A conta está inativa. Pede a um administrador para a ativar.';
+    }
     return null;
   }, []);
 
   const signOut = useCallback(async () => {
     await supabase.auth.signOut();
     setUser(null);
-  }, []);
+    queryClient.clear(); // a próxima pessoa não vê os dados desta
+  }, [queryClient]);
 
   const hasRole = useCallback((...roles: UserRole[]) => {
     return user ? roles.includes(user.role) : false;

@@ -1,51 +1,17 @@
-import { useEffect } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
 import type { Alert } from '@/types';
 
 export function useAlerts() {
-  const queryClient = useQueryClient();
-
-  const { data: alerts = [], isLoading } = useQuery({
+  const { data: alerts = [], isLoading, error } = useQuery({
     queryKey: ['alerts'],
-    queryFn: async () => {
+    queryFn: async (): Promise<Alert[]> => {
       const { data, error } = await supabase
-        .from('alerts_view')
-        .select('*')
-        .order('severity', { ascending: false });
-
-      if (error) {
-        console.error('Erro ao carregar alertas:', error.message);
-        return [];
-      }
-      return data as unknown as Alert[];
+        .from('alerts_view').select('*').order('severity', { ascending: false });
+      if (error) throw error;
+      return data as Alert[];
     },
-    // Fazemos poll ocasional no caso de estarmos numa view materializada sem triggers perfeitos
-    refetchInterval: 1000 * 60 * 5, // 5 minutos
+    refetchInterval: 1000 * 60 * 5, // as validades mudam sem haver movimentos
   });
-
-  // Supabase Realtime para invocar a re-verificação de alertas sempre que o inventário muda
-  useEffect(() => {
-    const channel = supabase.channel('inventory_alerts')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'inventory' },
-        () => {
-          // Sempre que um stock muda, invalidamos a query dos alertas para buscar valores frescos
-          console.log('[Realtime] Inventário alterado. A atualizar alertas...');
-          queryClient.invalidateQueries({ queryKey: ['alerts'] });
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [queryClient]);
-
-  return { 
-    alerts, 
-    isLoading, 
-    count: alerts.length 
-  };
+  return { alerts, isLoading, error };
 }

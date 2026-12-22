@@ -81,10 +81,6 @@ export default function Login() {
           </Button>
         </div>
 
-        {/* Demo hint */}
-        <p className="text-xs text-text-muted text-center mt-4">
-          Demo: qualquer email/password funciona
-        </p>
       </div>
     </div>
   );

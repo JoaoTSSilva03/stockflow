@@ -9,18 +9,21 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Badge } from '@/components/ui/Badge';
-import { findWarehouseByQrCode, getInventoryByWarehouse } from '@/hooks/useWarehouses';
-import { findProductByBarcode, createProductFromBarcode, createMovement } from '@/hooks/useProducts';
+import {
+  findWarehouseByQrCode, getInventoryByWarehouse, type InventoryItemWithProduct,
+} from '@/hooks/useWarehouses';
+import { findProductByBarcode, useCreateProduct } from '@/hooks/useProducts';
+import { useAuth } from '@/hooks/useAuth';
+import { useInvalidateStock } from '@/hooks/useSync';
+import { CATEGORY_OPTIONS, UNIT_OPTIONS, WAREHOUSE_TYPE_LABEL } from '@/lib/constants';
+import { errorMessage } from '@/lib/errors';
+import { registerMovement } from '@/lib/movements';
 import { cn } from '@/utils/formatters';
-import type { Warehouse, Product, InventoryItem, NewProductFormData, ScanMode } from '@/types';
+import type { Warehouse, Product, NewProductFormData, ScanMode } from '@/types';
 
 // ─────────────────────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────────────────────
-
-interface InventoryItemWithProduct extends InventoryItem {
-  product: Product;
-}
 
 interface Feedback {
   type: 'success' | 'error';
@@ -30,29 +33,6 @@ interface Feedback {
 // ─────────────────────────────────────────────────────────────
 // Constants
 // ─────────────────────────────────────────────────────────────
-
-const UNIT_OPTIONS = [
-  { value: 'un', label: 'Unidade (un)' },
-  { value: 'kg', label: 'Quilograma (kg)' },
-  { value: 'l', label: 'Litro (L)' },
-  { value: 'cx', label: 'Caixa (cx)' },
-  { value: 'm', label: 'Metro (m)' },
-];
-
-const CATEGORY_OPTIONS = [
-  { value: 'Bebidas', label: 'Bebidas' },
-  { value: 'Alimentação', label: 'Alimentação' },
-  { value: 'Lacticínios', label: 'Lacticínios' },
-  { value: 'Limpeza', label: 'Limpeza' },
-  { value: 'Higiene', label: 'Higiene' },
-  { value: 'Outro', label: 'Outro' },
-];
-
-const LOCATION_TYPE_LABEL: Record<string, string> = {
-  warehouse: 'Armazém',
-  corridor: 'Corredor',
-  shelf: 'Prateleira',
-};
 
 const EMPTY_FORM: NewProductFormData = {
   barcode: '', name: '', sku: '', category: 'Bebidas', unit: 'un', cost_price: 0, min_stock: 0,
@@ -205,6 +185,12 @@ function QtyStepper({ value, onChange, min = 1 }: QtyStepperProps) {
 // ─────────────────────────────────────────────────────────────
 
 export default function ScanMobile() {
+  const { user, hasRole } = useAuth();
+  const canMove = hasRole('admin', 'gestor', 'caixa');
+  const canCreateProducts = hasRole('admin', 'gestor');
+  const createProduct = useCreateProduct();
+  const invalidateStock = useInvalidateStock();
+
   // ── Location state ──
   const [activeLocation, setActiveLocation] = useState<Warehouse | null>(null);
   const [inventoryItems, setInventoryItems] = useState<InventoryItemWithProduct[]>([]);
@@ -219,7 +205,6 @@ export default function ScanMobile() {
 
   // ── New product form ──
   const [newProductForm, setNewProductForm] = useState<NewProductFormData>(EMPTY_FORM);
-  const [isSaving, setIsSaving] = useState(false);
 
   // ── Movement state ──
   const [movementQty, setMovementQty] = useState(1);
@@ -258,33 +243,38 @@ export default function ScanMobile() {
     if (!text) return;
     setIsCameraOpen(false);
 
-    if (scanMode === 'location') {
-      const warehouse = await findWarehouseByQrCode(text);
-      if (warehouse) {
-        setActiveLocation(warehouse);
-        const items = await getInventoryByWarehouse(warehouse.id);
-        setInventoryItems(items);
-        setScannedProduct(null);
-        setUnknownBarcode(null);
-        showFeedback('success', `Localização "${warehouse.name}" ativada`);
+    try {
+      if (scanMode === 'location') {
+        const warehouse = await findWarehouseByQrCode(text);
+        if (warehouse) {
+          setActiveLocation(warehouse);
+          const items = await getInventoryByWarehouse(warehouse.id);
+          setInventoryItems(items);
+          setScannedProduct(null);
+          setUnknownBarcode(null);
+          setScanMode('product');
+          showFeedback('success', `Localização "${warehouse.name}" ativada`);
+        } else {
+          showFeedback('error', `Localização não encontrada para: "${text}"`);
+        }
       } else {
-        showFeedback('error', `Localização não encontrada para: "${text}"`);
+        if (!activeLocation) {
+          showFeedback('error', 'Leia primeiro o QR Code da localização');
+          return;
+        }
+        const product = await findProductByBarcode(text);
+        if (product) {
+          setScannedProduct(product);
+          setUnknownBarcode(null);
+          setMovementQty(1);
+        } else {
+          setScannedProduct(null);
+          setUnknownBarcode(text);
+          setNewProductForm({ ...EMPTY_FORM, barcode: text });
+        }
       }
-    } else {
-      if (!activeLocation) {
-        showFeedback('error', 'Leia primeiro o QR Code da localização');
-        return;
-      }
-      const product = await findProductByBarcode(text);
-      if (product) {
-        setScannedProduct(product);
-        setUnknownBarcode(null);
-        setMovementQty(1);
-      } else {
-        setScannedProduct(null);
-        setUnknownBarcode(text);
-        setNewProductForm({ ...EMPTY_FORM, barcode: text });
-      }
+    } catch (err) {
+      showFeedback('error', errorMessage(err));
     }
   }, [scanMode, showFeedback, activeLocation]);
 
@@ -298,15 +288,19 @@ export default function ScanMobile() {
 
   // ── Register a stock movement ──
   const handleMovement = useCallback(async (type: 'in' | 'out') => {
-    if (!scannedProduct || !activeLocation) return;
+    if (!scannedProduct || !activeLocation || !user) return;
     const warehouseId = activeLocation.id;
     setIsMoving(true);
     try {
-      await createMovement(type, scannedProduct.id, warehouseId, movementQty);
+      const label = `${type === 'in' ? 'Entrada' : 'Saída'} de ${movementQty}× ${scannedProduct.name}`;
+      const result = await registerMovement({
+        type, product_id: scannedProduct.id, warehouse_id: warehouseId, quantity: movementQty, label,
+      }, user.id);
       showFeedback(
         'success',
-        `${type === 'in' ? 'Entrada' : 'Saída'} de ${movementQty}×  ${scannedProduct.name} registada`,
+        result === 'sent' ? `${label} registada` : `${label} guardada. Será enviada quando houver ligação.`,
       );
+      if (result === 'sent') invalidateStock();
       // Refresh inventory if a location is active
       if (activeLocation) {
         const items = await getInventoryByWarehouse(activeLocation.id);
@@ -314,12 +308,12 @@ export default function ScanMobile() {
       }
       setScannedProduct(null);
       setMovementQty(1);
-    } catch {
-      showFeedback('error', 'Erro ao registar o movimento');
+    } catch (err) {
+      showFeedback('error', errorMessage(err));
     } finally {
       setIsMoving(false);
     }
-  }, [scannedProduct, activeLocation, movementQty, showFeedback]);
+  }, [scannedProduct, activeLocation, movementQty, showFeedback, user, invalidateStock]);
 
   // ── Save new product from form ──
   const handleSaveNewProduct = useCallback(async () => {
@@ -331,25 +325,17 @@ export default function ScanMobile() {
       showFeedback('error', 'Nome e SKU são obrigatórios');
       return;
     }
-    setIsSaving(true);
     try {
-      const product = await createProductFromBarcode(newProductForm);
-      // Register product in the active location's inventory (qty 0 as baseline)
-      await createMovement('in', product.id, activeLocation.id, 0);
-      // Refresh inventory list
-      const items = await getInventoryByWarehouse(activeLocation.id);
-      setInventoryItems(items);
+      const product = await createProduct.mutateAsync(newProductForm);
       setScannedProduct(product);
       setUnknownBarcode(null);
       setMovementQty(1);
       setNewProductForm(EMPTY_FORM);
-      showFeedback('success', `Produto "${product.name}" criado e associado a "${activeLocation.name}"`);
-    } catch {
-      showFeedback('error', 'Erro ao guardar o produto');
-    } finally {
-      setIsSaving(false);
+      showFeedback('success', `Produto "${product.name}" criado. Regista agora a entrada.`);
+    } catch (err) {
+      showFeedback('error', errorMessage(err));
     }
-  }, [newProductForm, showFeedback, activeLocation]);
+  }, [newProductForm, showFeedback, activeLocation, createProduct]);
 
   // ── Clear active location ──
   const clearLocation = useCallback(() => {
@@ -378,7 +364,10 @@ export default function ScanMobile() {
         <CameraScanner
           mode={scanMode}
           onDecode={handleDecode}
-          onClose={() => setIsCameraOpen(false)}
+          onClose={() => {
+            setIsCameraOpen(false);
+            setScanMode(activeLocation ? 'product' : 'location');
+          }}
         />
       )}
 
@@ -429,7 +418,7 @@ export default function ScanMobile() {
           {activeLocation ? (
             <>
               <p className="text-[11px] text-accent font-semibold uppercase tracking-wider">
-                {LOCATION_TYPE_LABEL[activeLocation.type] ?? 'Localização'}
+                {WAREHOUSE_TYPE_LABEL[activeLocation.type]}
               </p>
               <p className="font-semibold text-text-primary truncate">{activeLocation.name}</p>
             </>
@@ -538,7 +527,7 @@ export default function ScanMobile() {
             <div className="flex-1 min-w-0">
               <div className="flex items-start justify-between gap-2 flex-wrap">
                 <p className="font-semibold text-text-primary leading-tight">{scannedProduct.name}</p>
-                <Badge variant="default">{scannedProduct.category}</Badge>
+                {scannedProduct.category && <Badge variant="default">{scannedProduct.category}</Badge>}
               </div>
               <p className="text-xs text-text-muted font-mono mt-0.5">
                 {scannedProduct.sku}
@@ -569,35 +558,37 @@ export default function ScanMobile() {
             </div>
           </div>
 
-          {/* Quantity stepper */}
-          <div className="flex items-center justify-between px-1">
-            <span className="text-sm text-text-secondary font-medium">Quantidade</span>
-            <QtyStepper value={movementQty} onChange={setMovementQty} />
-          </div>
+          {canMove && <>
+            {/* Quantity stepper */}
+            <div className="flex items-center justify-between px-1">
+              <span className="text-sm text-text-secondary font-medium">Quantidade</span>
+              <QtyStepper value={movementQty} onChange={setMovementQty} />
+            </div>
 
-          {/* Movement buttons */}
-          <div className="grid grid-cols-2 gap-3">
-            <Button
-              variant="success"
-              size="lg"
-              icon={isMoving ? <Loader2 size={18} className="animate-spin" /> : <ArrowDownToLine size={18} />}
-              onClick={() => handleMovement('in')}
-              disabled={isMoving}
-              className="py-4"
-            >
-              Entrada
-            </Button>
-            <Button
-              variant="danger"
-              size="lg"
-              icon={isMoving ? <Loader2 size={18} className="animate-spin" /> : <ArrowUpFromLine size={18} />}
-              onClick={() => handleMovement('out')}
-              disabled={isMoving}
-              className="py-4"
-            >
-              Saída
-            </Button>
-          </div>
+            {/* Movement buttons */}
+            <div className="grid grid-cols-2 gap-3">
+              <Button
+                variant="success"
+                size="lg"
+                icon={isMoving ? <Loader2 size={18} className="animate-spin" /> : <ArrowDownToLine size={18} />}
+                onClick={() => handleMovement('in')}
+                disabled={isMoving}
+                className="py-4"
+              >
+                Entrada
+              </Button>
+              <Button
+                variant="danger"
+                size="lg"
+                icon={isMoving ? <Loader2 size={18} className="animate-spin" /> : <ArrowUpFromLine size={18} />}
+                onClick={() => handleMovement('out')}
+                disabled={isMoving}
+                className="py-4"
+              >
+                Saída
+              </Button>
+            </div>
+          </>}
 
           <button
             onClick={() => { setScannedProduct(null); setMovementQty(1); }}
@@ -609,7 +600,16 @@ export default function ScanMobile() {
       )}
 
       {/* ── Unknown barcode — new product form ── */}
-      {unknownBarcode && !scannedProduct && (
+      {unknownBarcode && !scannedProduct && !canCreateProducts && (
+        <div className="bg-surface-raised border border-warning/25 rounded-xl p-5 space-y-3">
+          <p className="font-semibold text-text-primary">Produto desconhecido</p>
+          <p className="text-sm text-text-secondary">
+            O código <span className="font-mono">{unknownBarcode}</span> não está no catálogo. Pede a um gestor para o criar.
+          </p>
+          <Button variant="ghost" onClick={() => setUnknownBarcode(null)}>Fechar</Button>
+        </div>
+      )}
+      {unknownBarcode && !scannedProduct && canCreateProducts && (
         <div className="bg-surface-raised border border-warning/25 rounded-xl p-5 space-y-4 animate-[slideUp_0.2s_ease-out]">
           <div className="flex items-start gap-3">
             <div className="size-11 rounded-xl bg-warning/10 flex items-center justify-center shrink-0">
@@ -625,7 +625,7 @@ export default function ScanMobile() {
             {/* Barcode — read-only */}
             <Input
               label="Código de barras"
-              value={newProductForm.barcode}
+              value={newProductForm.barcode ?? ''}
               readOnly
               className="opacity-60 cursor-not-allowed"
             />
@@ -682,9 +682,9 @@ export default function ScanMobile() {
           <div className="flex gap-3 pt-1">
             <Button
               variant="primary"
-              icon={isSaving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+              icon={createProduct.isPending ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
               onClick={handleSaveNewProduct}
-              disabled={isSaving}
+              disabled={createProduct.isPending}
               className="flex-1"
             >
               Guardar produto
@@ -692,7 +692,7 @@ export default function ScanMobile() {
             <Button
               variant="ghost"
               onClick={() => setUnknownBarcode(null)}
-              disabled={isSaving}
+              disabled={createProduct.isPending}
             >
               Cancelar
             </Button>

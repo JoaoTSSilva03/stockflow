@@ -13,11 +13,11 @@ const links = [
   { to: '/armazens', icon: Warehouse, label: 'Armazéns' },
   { to: '/movimentos', icon: ArrowLeftRight, label: 'Movimentos' },
   { to: '/devolucoes', icon: RotateCcw, label: 'Devoluções' },
-  { to: '/admin/utilizadores', icon: Users, label: 'Utilizadores' },
+  { to: '/admin/utilizadores', icon: Users, label: 'Utilizadores', adminOnly: true },
 ];
 
 export function Sidebar() {
-  const { user, signOut } = useAuth();
+  const { user, signOut, hasRole } = useAuth();
 
   // Helper to get initials (e.g. "João Caixa" -> "JC", or "admin@admin.com" -> "AA")
   const getInitials = (name: string) => {
@@ -41,7 +41,7 @@ export function Sidebar() {
 
       {/* Nav */}
       <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-        {links.map(({ to, icon: Icon, label }) => (
+        {links.filter(l => !l.adminOnly || hasRole('admin')).map(({ to, icon: Icon, label }) => (
           <NavLink
             key={to}
             to={to}
