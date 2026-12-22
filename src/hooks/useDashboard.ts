@@ -1,74 +1,66 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
+import type { DashboardKPIs } from '@/types';
 
-export interface DashboardKPIs {
-  total_products: number;
-  total_capital: number;
-  movements_today: number;
-  active_alerts: number;
+const DAY_NAMES = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+interface OutMovement {
+  quantity: number;
+  created_at: string;
+  product: { id: string; name: string; sku: string } | null;
 }
 
-export interface Alert {
-  alert_type: 'low_stock' | 'expiring_batch';
-  entity_id: string;
-  title: string;
-  description: string;
-  expiry_date: string | null;
-  severity: number;
+function startOfDay(daysAgo: number): Date {
+  const date = new Date();
+  date.setHours(0, 0, 0, 0);
+  date.setDate(date.getDate() - daysAgo);
+  return date;
+}
+
+function exitsPerDay(movements: OutMovement[]) {
+  return Array.from({ length: 7 }, (_, i) => {
+    const day = startOfDay(6 - i);
+    return {
+      day: DAY_NAMES[day.getDay()],
+      saidas: movements
+        .filter(m => new Date(m.created_at).toDateString() === day.toDateString())
+        .reduce((sum, m) => sum + m.quantity, 0),
+    };
+  });
+}
+
+function topProducts(movements: OutMovement[]) {
+  const totals = new Map<string, { product: NonNullable<OutMovement['product']>; quantity: number }>();
+  for (const { product, quantity } of movements) {
+    if (!product) continue;
+    const entry = totals.get(product.id) ?? { product, quantity: 0 };
+    entry.quantity += quantity;
+    totals.set(product.id, entry);
+  }
+  return [...totals.values()].sort((a, b) => b.quantity - a.quantity).slice(0, 5);
 }
 
 export function useDashboard() {
-  const [kpis, setKpis] = useState<DashboardKPIs | null>(null);
-  const [alerts, setAlerts] = useState<Alert[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const fetchDashboardData = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
-
-      // Fetch KPIs via RPC
-      const { data: kpiData, error: kpiError } = await supabase
-        .rpc('get_dashboard_kpis');
-
-      if (kpiError) throw kpiError;
-      setKpis(kpiData as DashboardKPIs);
-
-      // Fetch active alerts via View
-      const { data: alertsData, error: alertsError } = await supabase
-        .from('alerts_view')
-        .select('*')
-        .order('severity', { ascending: false });
-
-      if (alertsError) throw alertsError;
-      setAlerts(alertsData as Alert[]);
-
-    } catch (err: unknown) {
-      console.error('Error fetching dashboard data:', err);
-      setError(err instanceof Error ? err.message : 'Erro ao carregar dados do dashboard');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    fetchDashboardData();
-
-    // To keep the dashboard relatively fresh, we could subscribe to inventory changes,
-    // but views don't support direct Realtime subscriptions easily in Postgres.
-    // Instead, we subscribe to the underlying tables that drive the KPIs:
-    const subscription = supabase
-      .channel('dashboard_changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'inventory' }, fetchDashboardData)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'movements' }, fetchDashboardData)
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(subscription);
-    };
-  }, [fetchDashboardData]);
-
-  return { kpis, alerts, loading, error, refetch: fetchDashboardData };
+  return useQuery({
+    queryKey: ['dashboard'],
+    queryFn: async () => {
+      const [kpis, exits] = await Promise.all([
+        supabase.rpc('get_dashboard_kpis'),
+        supabase
+          .from('movements')
+          .select('quantity, created_at, product:products(id, name, sku)')
+          .eq('type', 'out')
+          .gte('created_at', startOfDay(29).toISOString())
+          .order('created_at', { ascending: false }),
+      ]);
+      const error = kpis.error ?? exits.error;
+      if (error) throw error;
+      const movements = exits.data as unknown as OutMovement[];
+      return {
+        kpis: kpis.data as DashboardKPIs,
+        chart: exitsPerDay(movements),
+        topProducts: topProducts(movements),
+      };
+    },
+  });
 }

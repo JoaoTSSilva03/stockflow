@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from '@/hooks/useAuth';
 import type { UserRole } from '@/types';
@@ -7,18 +8,22 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { Header } from '@/components/layout/Header';
 import { MobileNav } from '@/components/layout/MobileNav';
+import { QueryState } from '@/components/ui/QueryState';
+import { useSync } from '@/hooks/useSync';
 
 import Login from '@/pages/Login';
-import Dashboard from '@/pages/Dashboard';
-import ProductsList from '@/pages/ProductsList';
-import ProductCreate from '@/pages/ProductCreate';
-import ProductDetail from '@/pages/ProductDetail';
+// Fica no pacote principal para abrir mesmo sem ligação
 import ScanMobile from '@/pages/ScanMobile';
-import WarehousesList from '@/pages/WarehousesList';
-import WarehouseDetail from '@/pages/WarehouseDetail';
-import MovementLog from '@/pages/MovementLog';
-import Returns from '@/pages/Returns';
-import AdminUsers from '@/pages/AdminUsers';
+
+const Dashboard = lazy(() => import('@/pages/Dashboard'));
+const ProductsList = lazy(() => import('@/pages/ProductsList'));
+const ProductCreate = lazy(() => import('@/pages/ProductCreate'));
+const ProductDetail = lazy(() => import('@/pages/ProductDetail'));
+const WarehousesList = lazy(() => import('@/pages/WarehousesList'));
+const WarehouseDetail = lazy(() => import('@/pages/WarehouseDetail'));
+const MovementLog = lazy(() => import('@/pages/MovementLog'));
+const Returns = lazy(() => import('@/pages/Returns'));
+const AdminUsers = lazy(() => import('@/pages/AdminUsers'));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -38,6 +43,7 @@ const pageTitles: Record<string, string> = {
 };
 
 function AppLayout() {
+  useSync();
   const location = useLocation();
   const path = location.pathname;
 
@@ -54,7 +60,9 @@ function AppLayout() {
       <div className="lg:ml-60">
         <Header title={title} />
         <main className="p-4 md:p-6 pb-24 lg:pb-6">
-          <Outlet />
+          <Suspense fallback={<QueryState />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
       <MobileNav />

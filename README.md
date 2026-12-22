@@ -57,4 +57,6 @@ src/
 
 ## Estado do projeto
 
-O repositório representa um protótipo académico. Algumas páginas ainda usam dados de demonstração enquanto outras já comunicam com o Supabase. A utilização com dados reais exige concluir essa integração, ligar a fila offline ao scanner e tratar conflitos de sincronização. As permissões de cada perfil são aplicadas na base de dados e cobertas por testes.
+O repositório representa um protótipo académico. Todas as páginas usam os dados do Supabase. Sem ligação, o scanner consulta a cópia guardada no dispositivo e os movimentos ficam numa fila, enviada quando a ligação volta. Os que o servidor recusar (por exemplo, por falta de stock) aparecem no cabeçalho para repetir ou descartar.
+
+Limitações: a aplicação tem de estar já aberta para funcionar sem ligação, e ainda não há ecrã para transferências, ajustes de stock e gestão de lotes. As permissões de cada perfil são aplicadas na base de dados e cobertas por testes.

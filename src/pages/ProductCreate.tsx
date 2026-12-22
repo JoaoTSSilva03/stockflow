@@ -4,12 +4,14 @@ import { ArrowLeft, Save } from 'lucide-react';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Button } from '@/components/ui/Button';
-import { categories } from '@/data/mock';
+import { useCreateProduct } from '@/hooks/useProducts';
+import { CATEGORY_OPTIONS, UNIT_OPTIONS } from '@/lib/constants';
 
 export default function ProductCreate() {
   const navigate = useNavigate();
+  const createProduct = useCreateProduct();
   const [form, setForm] = useState({
-    name: '', sku: '', category: categories[0], unit: 'un',
+    name: '', sku: '', category: CATEGORY_OPTIONS[0].value, unit: 'un',
     cost_price: '', min_stock: '', barcode: '',
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -23,17 +25,18 @@ export default function ProductCreate() {
     const newErrors: Record<string, string> = {};
     if (!form.name.trim()) newErrors.name = 'Nome é obrigatório';
     if (!form.sku.trim()) newErrors.sku = 'SKU é obrigatório';
-    if (!form.cost_price || Number(form.cost_price) <= 0) newErrors.cost_price = 'Preço deve ser positivo';
-    if (!form.min_stock || Number(form.min_stock) < 0) newErrors.min_stock = 'Stock mínimo inválido';
+    if (!(Number(form.cost_price) > 0)) newErrors.cost_price = 'Preço deve ser positivo';
+    if (form.min_stock === '' || !Number.isInteger(Number(form.min_stock)) || Number(form.min_stock) < 0) newErrors.min_stock = 'Stock mínimo inválido';
 
     if (Object.keys(newErrors).length > 0) {
       setErrors(newErrors);
       return;
     }
 
-    // TODO: call supabase.from('products').insert()
-    console.log('Create product:', form);
-    navigate('/produtos');
+    createProduct.mutate(
+      { ...form, cost_price: Number(form.cost_price), min_stock: Number(form.min_stock) },
+      { onSuccess: product => navigate(`/produtos/${product.id}`, { replace: true }) },
+    );
   };
 
   return (
@@ -53,18 +56,13 @@ export default function ProductCreate() {
           <Input label="SKU" placeholder="Ex: BEB-001" value={form.sku} onChange={e => update('sku', e.target.value)} error={errors.sku} />
           <Select
             label="Categoria"
-            options={categories.map(c => ({ value: c, label: c }))}
+            options={CATEGORY_OPTIONS}
             value={form.category}
             onChange={e => update('category', e.target.value)}
           />
           <Select
             label="Unidade"
-            options={[
-              { value: 'un', label: 'Unidade (un)' },
-              { value: 'kg', label: 'Quilograma (kg)' },
-              { value: 'l', label: 'Litro (l)' },
-              { value: 'cx', label: 'Caixa (cx)' },
-            ]}
+            options={UNIT_OPTIONS}
             value={form.unit}
             onChange={e => update('unit', e.target.value)}
           />
@@ -76,8 +74,10 @@ export default function ProductCreate() {
           </div>
         </div>
 
+        {createProduct.error && <p className="text-sm text-danger">{createProduct.error.message}</p>}
+
         <div className="flex items-center gap-3 pt-2">
-          <Button icon={<Save size={16} />} onClick={handleSubmit}>Guardar Produto</Button>
+          <Button icon={<Save size={16} />} loading={createProduct.isPending} onClick={handleSubmit}>Guardar Produto</Button>
           <Button variant="ghost" onClick={() => navigate(-1)}>Cancelar</Button>
         </div>
       </div>

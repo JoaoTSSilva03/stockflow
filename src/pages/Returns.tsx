@@ -5,7 +5,10 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { Table, type Column } from '@/components/ui/Table';
-import { mockReturns, getProductById, getUserById } from '@/data/mock';
+import { QueryState } from '@/components/ui/QueryState';
+import { ReturnFormModal } from '@/components/domain/ReturnFormModal';
+import { useAuth } from '@/hooks/useAuth';
+import { useReturns } from '@/hooks/useReturns';
 import { formatDateTime } from '@/utils/formatters';
 import type { Return, ReturnStatus } from '@/types';
 
@@ -18,18 +21,18 @@ const statusConfig: Record<ReturnStatus, { label: string; variant: 'warning' | '
 export default function Returns() {
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [selected, setSelected] = useState<Return | null>(null);
-  const [showModal, setShowModal] = useState(false);
+  const [showCreate, setShowCreate] = useState(false);
+  const { returns, isLoading, error, resolveReturn } = useReturns();
+  const { hasRole } = useAuth();
+  const canResolve = hasRole('admin', 'gestor');
 
-  const filtered = mockReturns.filter(r =>
+  const filtered = returns.filter(r =>
     statusFilter === 'all' || r.status === statusFilter
   );
 
   const handleResolve = (action: 'restock' | 'scrap') => {
     if (!selected) return;
-    // TODO: call supabase.rpc('resolve_return', { id: selected.id, action })
-    console.log(`Resolve return ${selected.id} → ${action}`);
-    setShowModal(false);
-    setSelected(null);
+    resolveReturn.mutate({ id: selected.id, action }, { onSuccess: () => setSelected(null) });
   };
 
   const columns: Column<Return>[] = [
@@ -39,10 +42,7 @@ export default function Returns() {
     },
     {
       key: 'product', header: 'Produto',
-      render: (r) => {
-        const p = getProductById(r.product_id);
-        return <span className="font-medium">{p?.name || '—'}</span>;
-      },
+      render: (r) => <span className="font-medium">{r.product?.name || '—'}</span>,
     },
     {
       key: 'qty', header: 'Qtd',
@@ -50,12 +50,12 @@ export default function Returns() {
     },
     {
       key: 'reason', header: 'Razão',
-      render: (r) => <span className="text-text-secondary text-sm">{r.reason}</span>,
+      render: (r) => <span className="text-text-secondary text-sm">{r.reason || '—'}</span>,
       className: 'hidden sm:table-cell',
     },
     {
       key: 'user', header: 'Registado por',
-      render: (r) => <span className="text-text-muted">{getUserById(r.user_id)?.name || '—'}</span>,
+      render: (r) => <span className="text-text-muted">{r.user?.name || '—'}</span>,
       className: 'hidden md:table-cell',
     },
     {
@@ -66,6 +66,8 @@ export default function Returns() {
       },
     },
   ];
+
+  if (isLoading || error) return <QueryState error={error} />;
 
   return (
     <div className="space-y-5">
@@ -81,37 +83,42 @@ export default function Returns() {
           value={statusFilter}
           onChange={e => setStatusFilter(e.target.value)}
         />
-        <Button icon={<Plus size={16} />} size="sm">Nova Devolução</Button>
+        {hasRole('admin', 'gestor', 'caixa') && (
+          <Button icon={<Plus size={16} />} size="sm" onClick={() => setShowCreate(true)}>Nova Devolução</Button>
+        )}
       </div>
 
       <Table
         columns={columns}
         data={filtered}
         keyExtractor={(r) => r.id}
-        onRowClick={(r) => {
-          if (r.status === 'pending') {
-            setSelected(r);
-            setShowModal(true);
-          }
-        }}
+        onRowClick={canResolve ? (r) => {
+          if (r.status !== 'pending') return;
+          resolveReturn.reset();
+          setSelected(r);
+        } : undefined}
       />
 
+      {showCreate && <ReturnFormModal onClose={() => setShowCreate(false)} />}
+
       {/* Resolve modal */}
-      <Modal open={showModal} onClose={() => setShowModal(false)} title="Resolver Devolução" size="sm">
+      <Modal open={!!selected} onClose={() => setSelected(null)} title="Resolver Devolução" size="sm">
         {selected && (
           <div className="space-y-4">
             <div>
               <p className="text-sm text-text-secondary">Produto</p>
-              <p className="font-medium">{getProductById(selected.product_id)?.name}</p>
+              <p className="font-medium">{selected.product?.name}</p>
             </div>
             <div>
               <p className="text-sm text-text-secondary">Razão</p>
-              <p>{selected.reason}</p>
+              <p>{selected.reason || '—'}</p>
             </div>
             <div>
               <p className="text-sm text-text-secondary">Quantidade</p>
-              <p className="font-mono">{selected.quantity} un</p>
+              <p className="font-mono">{selected.quantity} {selected.product?.unit}</p>
             </div>
+
+            {resolveReturn.error && <p className="text-sm text-danger">{resolveReturn.error.message}</p>}
 
             <div className="flex gap-3 pt-2">
               <Button
@@ -119,6 +126,7 @@ export default function Returns() {
                 icon={<Check size={16} />}
                 onClick={() => handleResolve('restock')}
                 className="flex-1"
+                disabled={resolveReturn.isPending}
               >
                 Reintegrar
               </Button>
@@ -127,6 +135,7 @@ export default function Returns() {
                 icon={<X size={16} />}
                 onClick={() => handleResolve('scrap')}
                 className="flex-1"
+                disabled={resolveReturn.isPending}
               >
                 Abater
               </Button>

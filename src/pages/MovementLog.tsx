@@ -4,16 +4,30 @@ import { Select } from '@/components/ui/Select';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Table, type Column } from '@/components/ui/Table';
-import { mockMovements, getProductById, getWarehouseById, getUserById, mockProducts, mockUsers } from '@/data/mock';
+import { QueryState } from '@/components/ui/QueryState';
+import { MOVEMENTS_LIMIT, useMovements } from '@/hooks/useMovements';
+import { MOVEMENT_TYPE } from '@/lib/constants';
+import { toCsv } from '@/utils/csv';
 import { formatDateTime } from '@/utils/formatters';
 import type { Movement } from '@/types';
+
+/** Opções de filtro: só quem ou o que aparece nos movimentos carregados. */
+function optionsFrom(items: ({ id: string; name: string } | null | undefined)[]) {
+  const names = new Map(items.flatMap(i => (i ? [[i.id, i.name] as const] : [])));
+  return [
+    { value: 'all', label: 'Todos' },
+    ...[...names].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label)),
+  ];
+}
 
 export default function MovementLog() {
   const [typeFilter, setTypeFilter] = useState('all');
   const [userFilter, setUserFilter] = useState('all');
   const [productFilter, setProductFilter] = useState('all');
 
-  const filtered = mockMovements.filter(m => {
+  const { movements, isLoading, error } = useMovements();
+
+  const filtered = movements.filter(m => {
     if (typeFilter !== 'all' && m.type !== typeFilter) return false;
     if (userFilter !== 'all' && m.user_id !== userFilter) return false;
     if (productFilter !== 'all' && m.product_id !== productFilter) return false;
@@ -21,14 +35,14 @@ export default function MovementLog() {
   });
 
   const exportCSV = () => {
-    const header = 'Data,Utilizador,Tipo,Produto,Quantidade,Local,Notas\n';
-    const rows = filtered.map(m => {
-      const user = getUserById(m.user_id);
-      const product = getProductById(m.product_id);
-      const wh = getWarehouseById(m.warehouse_id);
-      return `${m.created_at},${user?.name},${m.type},${product?.name},${m.quantity},${wh?.name},${m.notes || ''}`;
-    }).join('\n');
-    const blob = new Blob([header + rows], { type: 'text/csv' });
+    const csv = toCsv([
+      ['Data', 'Utilizador', 'Tipo', 'Produto', 'SKU', 'Quantidade', 'Local', 'Notas'],
+      ...filtered.map(m => [
+        formatDateTime(m.created_at), m.user?.name, MOVEMENT_TYPE[m.type].label,
+        m.product?.name, m.product?.sku, m.quantity, m.warehouse?.name, m.notes,
+      ]),
+    ]);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url; a.download = 'movimentos.csv'; a.click();
@@ -44,40 +58,35 @@ export default function MovementLog() {
     },
     {
       key: 'user', header: 'Utilizador',
-      render: (m) => <span className="text-text-secondary">{getUserById(m.user_id)?.name || '—'}</span>,
+      render: (m) => <span className="text-text-secondary">{m.user?.name || '—'}</span>,
       className: 'hidden sm:table-cell',
     },
     {
       key: 'type', header: 'Tipo',
       render: (m) => (
-        <Badge variant={m.type === 'in' ? 'success' : m.type === 'out' ? 'danger' : 'accent'}>
-          {m.type === 'in' ? 'Entrada' : m.type === 'out' ? 'Saída' : 'Transfer.'}
-        </Badge>
+        <Badge variant={MOVEMENT_TYPE[m.type].variant}>{MOVEMENT_TYPE[m.type].label}</Badge>
       ),
     },
     {
       key: 'product', header: 'Produto',
-      render: (m) => {
-        const p = getProductById(m.product_id);
-        return (
-          <div>
-            <p className="font-medium text-sm">{p?.name || '—'}</p>
-            <p className="text-xs text-text-muted font-mono">{p?.sku}</p>
-          </div>
-        );
-      },
+      render: (m) => (
+        <div>
+          <p className="font-medium text-sm">{m.product?.name || '—'}</p>
+          <p className="text-xs text-text-muted font-mono">{m.product?.sku}</p>
+        </div>
+      ),
     },
     {
       key: 'qty', header: 'Qtd',
       render: (m) => (
-        <span className={`font-mono font-semibold ${m.type === 'in' ? 'text-success' : 'text-danger'}`}>
-          {m.type === 'in' ? '+' : '-'}{m.quantity}
+        <span className={`font-mono font-semibold ${m.type === 'in' ? 'text-success' : m.type === 'out' ? 'text-danger' : 'text-text-secondary'}`}>
+          {MOVEMENT_TYPE[m.type].sign}{m.quantity}
         </span>
       ),
     },
     {
       key: 'location', header: 'Local',
-      render: (m) => <span className="text-text-muted text-sm">{getWarehouseById(m.warehouse_id)?.name || '—'}</span>,
+      render: (m) => <span className="text-text-muted text-sm">{m.warehouse?.name || '—'}</span>,
       className: 'hidden md:table-cell',
     },
     {
@@ -86,6 +95,8 @@ export default function MovementLog() {
       className: 'hidden lg:table-cell',
     },
   ];
+
+  if (isLoading || error) return <QueryState error={error} />;
 
   return (
     <div className="space-y-5">
@@ -98,25 +109,20 @@ export default function MovementLog() {
             { value: 'in', label: 'Entradas' },
             { value: 'out', label: 'Saídas' },
             { value: 'transfer', label: 'Transferências' },
+            { value: 'adjustment', label: 'Ajustes' },
           ]}
           value={typeFilter}
           onChange={e => setTypeFilter(e.target.value)}
         />
         <Select
           label="Utilizador"
-          options={[
-            { value: 'all', label: 'Todos' },
-            ...mockUsers.map(u => ({ value: u.id, label: u.name })),
-          ]}
+          options={optionsFrom(movements.map(m => m.user))}
           value={userFilter}
           onChange={e => setUserFilter(e.target.value)}
         />
         <Select
           label="Produto"
-          options={[
-            { value: 'all', label: 'Todos' },
-            ...mockProducts.map(p => ({ value: p.id, label: p.name })),
-          ]}
+          options={optionsFrom(movements.map(m => m.product))}
           value={productFilter}
           onChange={e => setProductFilter(e.target.value)}
         />
@@ -126,6 +132,9 @@ export default function MovementLog() {
       </div>
 
       <Table columns={columns} data={filtered} keyExtractor={(m) => m.id} />
+      {movements.length === MOVEMENTS_LIMIT && (
+        <p className="text-xs text-text-muted">A mostrar os {MOVEMENTS_LIMIT} movimentos mais recentes.</p>
+      )}
     </div>
   );
 }

@@ -1,27 +1,30 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronRight, Warehouse as WarehouseIcon, CornerDownRight, Grid3X3, QrCode, Plus } from 'lucide-react';
+import { ChevronRight, Warehouse as WarehouseIcon, CornerDownRight, Grid3X3, LayoutGrid, QrCode, Plus, Store, type LucideIcon } from 'lucide-react';
 import { cn } from '@/utils/formatters';
-import type { Warehouse } from '@/types';
+import { WAREHOUSE_TYPE_LABEL } from '@/lib/constants';
+import type { Warehouse, WarehouseType } from '@/types';
 
-const typeIcons = {
-  warehouse: WarehouseIcon,
+const typeIcons: Record<WarehouseType, LucideIcon> = {
+  storage: WarehouseIcon,
   corridor: CornerDownRight,
   shelf: Grid3X3,
+  zone: LayoutGrid,
+  store: Store,
 };
 
-const typeLabels = {
-  warehouse: 'Armazém',
-  corridor: 'Corredor',
-  shelf: 'Prateleira',
-};
+interface TreeActions {
+  onShowQr: (warehouse: Warehouse) => void;
+  /** Ausente quando o utilizador não pode criar localizações. */
+  onAddChild?: (parent: Warehouse) => void;
+}
 
-interface WarehouseNodeProps {
+interface WarehouseNodeProps extends TreeActions {
   warehouse: Warehouse;
   depth?: number;
 }
 
-function WarehouseNode({ warehouse, depth = 0 }: WarehouseNodeProps) {
+function WarehouseNode({ warehouse, depth = 0, onShowQr, onAddChild }: WarehouseNodeProps) {
   const [expanded, setExpanded] = useState(depth === 0);
   const navigate = useNavigate();
   const hasChildren = warehouse.children && warehouse.children.length > 0;
@@ -51,23 +54,23 @@ function WarehouseNode({ warehouse, depth = 0 }: WarehouseNodeProps) {
         >
           <Icon size={16} className="text-text-muted shrink-0" />
           <span className="text-sm font-medium truncate">{warehouse.name}</span>
-          <span className="text-xs text-text-muted">{typeLabels[warehouse.type]}</span>
+          <span className="text-xs text-text-muted">{WAREHOUSE_TYPE_LABEL[warehouse.type]}</span>
         </div>
 
         {/* Actions */}
-        <div className="hidden group-hover:flex items-center gap-1">
+        <div className="flex lg:opacity-0 group-hover:opacity-100 focus-within:opacity-100 items-center gap-1">
           <button
-            onClick={(e) => { e.stopPropagation(); }}
+            onClick={(e) => { e.stopPropagation(); onShowQr(warehouse); }}
             className="p-1 rounded text-text-muted hover:text-accent transition-colors cursor-pointer"
-            title="Gerar QR Code"
+            title="Ver QR Code"
           >
             <QrCode size={14} />
           </button>
-          {warehouse.type !== 'shelf' && (
+          {onAddChild && warehouse.type !== 'shelf' && (
             <button
-              onClick={(e) => { e.stopPropagation(); }}
+              onClick={(e) => { e.stopPropagation(); onAddChild(warehouse); }}
               className="p-1 rounded text-text-muted hover:text-accent transition-colors cursor-pointer"
-              title="Adicionar sub-armazém"
+              title="Adicionar localização"
             >
               <Plus size={14} />
             </button>
@@ -79,7 +82,7 @@ function WarehouseNode({ warehouse, depth = 0 }: WarehouseNodeProps) {
       {expanded && hasChildren && (
         <div>
           {warehouse.children!.map(child => (
-            <WarehouseNode key={child.id} warehouse={child} depth={depth + 1} />
+            <WarehouseNode key={child.id} warehouse={child} depth={depth + 1} onShowQr={onShowQr} onAddChild={onAddChild} />
           ))}
         </div>
       )}
@@ -87,11 +90,11 @@ function WarehouseNode({ warehouse, depth = 0 }: WarehouseNodeProps) {
   );
 }
 
-export function WarehouseTree({ warehouses }: { warehouses: Warehouse[] }) {
+export function WarehouseTree({ warehouses, ...actions }: { warehouses: Warehouse[] } & TreeActions) {
   return (
     <div className="space-y-1">
       {warehouses.map(w => (
-        <WarehouseNode key={w.id} warehouse={w} />
+        <WarehouseNode key={w.id} warehouse={w} {...actions} />
       ))}
     </div>
   );

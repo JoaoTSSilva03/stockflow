@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useContext, createContext } from 'react';
 import type { ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
 import type { User, UserRole } from '@/types';
 
@@ -20,6 +21,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
 
   /** Fetch the profile (with role) from the `profiles` table */
   const fetchProfile = useCallback(async (userId: string, email: string): Promise<User | null> => {
@@ -111,7 +113,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     await supabase.auth.signOut();
     setUser(null);
-  }, []);
+    queryClient.clear(); // a próxima pessoa não vê os dados desta
+  }, [queryClient]);
 
   const hasRole = useCallback((...roles: UserRole[]) => {
     return user ? roles.includes(user.role) : false;

@@ -31,6 +31,7 @@ Para alterar o schema, criar uma migração com `npx supabase migration new <nom
 
 - Uma conta nova fica **inativa** e sem acesso a dados até um admin a aprovar. O papel nunca vem do pedido de registo.
 - O stock só muda através de `create_movement()` e `resolve_return()`. Ambas validam o papel, usam o utilizador da sessão e escrevem no registo de auditoria.
+- A aplicação envia os movimentos por `create_movement_once()`, com um identificador gerado no dispositivo: reenviar o mesmo movimento não altera o stock duas vezes.
 - Sem sessão iniciada não há acesso a nada.
 
 Cada regra está coberta em [`permissions.test.sql`](../supabase/tests/permissions.test.sql), que corre na CI.
